@@ -67,6 +67,8 @@ public class SecurityConfig {
 						.requestMatchers("/api/promotions", "/api/promotions/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
 						.requestMatchers("/api/profile", "/api/profile/**").authenticated()
+						.requestMatchers("/api/cart", "/api/cart/**").authenticated()
+						.requestMatchers("/api/orders", "/api/orders/**").authenticated()
 						.anyRequest().authenticated())
 				.oauth2Login(oauth2 -> oauth2
 						.userInfoEndpoint(userInfo -> userInfo.userService(customOAuth2UserService))

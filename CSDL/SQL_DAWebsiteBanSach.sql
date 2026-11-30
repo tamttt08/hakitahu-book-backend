@@ -82,9 +82,18 @@ go
 CREATE TABLE Orders (
 OrderID INT IDENTITY PRIMARY KEY,
 UserID INT,
-TotalPrice DECIMAL(10,2),
-Status NVARCHAR(30), -- Pending (Chờ xử lý) / Completed (Đã xác nhận) / Shipping (Đang giao) / Completed (Đã hoàn thành) / Canceled (Đã hủy)
+TotalPrice DECIMAL(18,2),
+Status NVARCHAR(30), -- Pending (Chờ xử lý) / Confirmed (Đã xác nhận) / Shipping (Đang giao) / Completed (Đã hoàn thành) / Canceled (Đã hủy)
 OrderDate DATETIME DEFAULT GETDATE(),
+ReceiverName NVARCHAR(100),
+ReceiverPhone NVARCHAR(20),
+ReceiverEmail NVARCHAR(100),
+ReceiverAddress NVARCHAR(255),
+Note NVARCHAR(500),
+ShippingFee DECIMAL(18,2) DEFAULT 0,
+DiscountAmount DECIMAL(18,2) DEFAULT 0,
+VoucherCode NVARCHAR(50) NULL,
+FromCart BIT NOT NULL DEFAULT 1,
 FOREIGN KEY (UserID) REFERENCES Users(UserID)
 );
 go
@@ -618,4 +627,39 @@ SELECT CategoryID, CategoryName, Status FROM Categories;
 GO
 
 SELECT TOP 10 BookID, Title, Author, Price, Quantity, CategoryID FROM Books;
+GO
+
+-- ===================================================================================
+-- CẬP NHẬT BẢNG ORDERS (BỔ SUNG THÔNG TIN GIAO HÀNG & VOUCHER CHO CHỨC NĂNG THANH TOÁN)
+-- Chạy đoạn này trong SSMS nếu database đã tạo sẵn trước đó
+-- ===================================================================================
+ALTER TABLE Orders ALTER COLUMN TotalPrice DECIMAL(18,2);
+GO
+
+IF COL_LENGTH('Orders', 'ReceiverName') IS NULL
+    ALTER TABLE Orders ADD ReceiverName NVARCHAR(100) NULL;
+
+IF COL_LENGTH('Orders', 'ReceiverPhone') IS NULL
+    ALTER TABLE Orders ADD ReceiverPhone NVARCHAR(20) NULL;
+
+IF COL_LENGTH('Orders', 'ReceiverEmail') IS NULL
+    ALTER TABLE Orders ADD ReceiverEmail NVARCHAR(100) NULL;
+
+IF COL_LENGTH('Orders', 'ReceiverAddress') IS NULL
+    ALTER TABLE Orders ADD ReceiverAddress NVARCHAR(255) NULL;
+
+IF COL_LENGTH('Orders', 'Note') IS NULL
+    ALTER TABLE Orders ADD Note NVARCHAR(500) NULL;
+
+IF COL_LENGTH('Orders', 'ShippingFee') IS NULL
+    ALTER TABLE Orders ADD ShippingFee DECIMAL(18,2) NOT NULL CONSTRAINT DF_Orders_ShippingFee DEFAULT 0;
+
+IF COL_LENGTH('Orders', 'DiscountAmount') IS NULL
+    ALTER TABLE Orders ADD DiscountAmount DECIMAL(18,2) NOT NULL CONSTRAINT DF_Orders_DiscountAmount DEFAULT 0;
+
+IF COL_LENGTH('Orders', 'VoucherCode') IS NULL
+    ALTER TABLE Orders ADD VoucherCode NVARCHAR(50) NULL;
+
+IF COL_LENGTH('Orders', 'FromCart') IS NULL
+    ALTER TABLE Orders ADD FromCart BIT NOT NULL CONSTRAINT DF_Orders_FromCart DEFAULT 1;
 GO
