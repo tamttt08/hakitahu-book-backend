@@ -1,0 +1,121 @@
+package com.hakitahu.bookstore.controller;
+
+import com.hakitahu.bookstore.dto.order.*;
+import com.hakitahu.bookstore.entity.User;
+import com.hakitahu.bookstore.repository.UserRepository;
+import com.hakitahu.bookstore.service.OrderService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/orders")
+@CrossOrigin(origins = "http://localhost:5173")
+public class OrderController {
+
+    private final OrderService orderService;
+    private final UserRepository userRepository;
+
+    public OrderController(OrderService orderService, UserRepository userRepository) {
+        this.orderService = orderService;
+        this.userRepository = userRepository;
+    }
+
+    private User getCurrentUser(Authentication authentication) {
+        if (authentication == null || authentication.getName() == null) {
+            return null;
+        }
+        String principal = authentication.getName();
+        return userRepository.findByUsername(principal)
+                .or(() -> userRepository.findByEmail(principal))
+                .orElse(null);
+    }
+
+    // 1. Kiểm tra mã giảm giá (Voucher) trước khi đặt hàng (hỗ trợ cả GET toàn giỏ và POST theo danh sách món đang chọn)
+    @GetMapping("/voucher/validate")
+    public ResponseEntity<?> validateVoucherGet(Authentication authentication, @RequestParam String code) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            VoucherCheckResponse result = orderService.validateVoucherForCart(user, code);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/voucher/validate")
+    public ResponseEntity<?> validateVoucherPost(Authentication authentication, @RequestBody VoucherValidateRequest request) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            VoucherCheckResponse result = orderService.validateVoucher(user, request);
+            return ResponseEntity.ok(result);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // 2. Đặt hàng & Thanh toán (Kiểm tra kho, khóa dữ liệu, tạo đơn + giao dịch)
+    @PostMapping("/checkout")
+    public ResponseEntity<?> checkout(Authentication authentication, @RequestBody CheckoutRequest request) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập để đặt hàng!"));
+        }
+        try {
+            CheckoutResponse response = orderService.placeOrder(user, request);
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // 3. Nhận kết quả từ cổng thanh toán mô phỏng (VNPay / MoMo / Banking)
+    @PostMapping("/payment-callback")
+    public ResponseEntity<?> paymentCallback(Authentication authentication, @RequestBody PaymentCallbackRequest request) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            CheckoutResponse response = orderService.processPaymentCallback(user, request);
+            return ResponseEntity.ok(response);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // 4. Lấy chi tiết 1 đơn hàng (dùng cho Cổng thanh toán & Trang Đặt hàng thành công)
+    @GetMapping("/{orderId}")
+    public ResponseEntity<?> getOrderDetail(Authentication authentication, @PathVariable Integer orderId) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            OrderDto order = orderService.getOrderById(user, orderId);
+            return ResponseEntity.ok(order);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // 5. Lấy lịch sử đơn hàng của người dùng
+    @GetMapping("/my-orders")
+    public ResponseEntity<?> getMyOrders(Authentication authentication) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        List<OrderDto> orders = orderService.getMyOrders(user);
+        return ResponseEntity.ok(orders);
+    }
+}
