@@ -26,11 +26,16 @@ public class CustomUserDetailsService implements UserDetailsService {
         
         String roleStr = user.getRole(); // Lấy chữ "admin" từ Database
         List<SimpleGrantedAuthority> authorities = Collections.singletonList(new SimpleGrantedAuthority(roleStr));
+        boolean isEnabled = !Boolean.FALSE.equals(user.getStatus());
 
         return new org.springframework.security.core.userdetails.User(
             user.getUsername(),
-            user.getPassword(),
-            authorities // Bắt buộc phải truyền danh sách quyền này vào
+            user.getPassword() != null ? user.getPassword() : "",
+            isEnabled,
+            true,
+            true,
+            true,
+            authorities
         );
     }
 }

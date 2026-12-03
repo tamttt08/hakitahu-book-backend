@@ -36,6 +36,10 @@ public class OAuth2SuccessHandler extends SimpleUrlAuthenticationSuccessHandler 
         // 1. Kiểm tra và hợp nhất tài khoản
         User user = userRepository.findByEmail(email).orElse(null);
         if (user != null) {
+            if (Boolean.FALSE.equals(user.getStatus())) {
+                getRedirectStrategy().sendRedirect(request, response, "http://localhost:5173/login?error=locked");
+                return;
+            }
             // Nếu email đã tồn tại (do từng đăng ký Local), cập nhật thêm Provider Google
             user.setProvider("GOOGLE");
             user.setProviderId(googleId);
