@@ -1,6 +1,7 @@
 package com.hakitahu.bookstore.service.impl;
 
 import com.hakitahu.bookstore.dto.order.*;
+import com.hakitahu.bookstore.dto.response.UserDTO;
 import com.hakitahu.bookstore.entity.*;
 import com.hakitahu.bookstore.repository.*;
 import com.hakitahu.bookstore.service.OrderService;
@@ -20,6 +21,7 @@ public class OrderServiceImpl implements OrderService {
     private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("250000");
     private static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("30000");
     private static final Set<String> ALLOWED_PAYMENT_METHODS = Set.of("COD", "VNPAY", "MOMO", "BANK_TRANSFER");
+    private static final Set<String> ALLOWED_ORDER_STATUSES = Set.of("PENDING", "CONFIRMED", "SHIPPING", "COMPLETED", "CANCELED");
 
     private final CartRepository cartRepository;
     private final CartItemRepository cartItemRepository;
@@ -31,6 +33,7 @@ public class OrderServiceImpl implements OrderService {
     private final OrderDetailRepository orderDetailRepository;
     private final PaymentRepository paymentRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
+    private final UserRepository userRepository;
 
     public OrderServiceImpl(CartRepository cartRepository,
                             CartItemRepository cartItemRepository,
@@ -41,7 +44,8 @@ public class OrderServiceImpl implements OrderService {
                             OrderRepository orderRepository,
                             OrderDetailRepository orderDetailRepository,
                             PaymentRepository paymentRepository,
-                            OrderStatusHistoryRepository orderStatusHistoryRepository) {
+                            OrderStatusHistoryRepository orderStatusHistoryRepository,
+                            UserRepository userRepository) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.bookRepository = bookRepository;
@@ -52,6 +56,7 @@ public class OrderServiceImpl implements OrderService {
         this.orderDetailRepository = orderDetailRepository;
         this.paymentRepository = paymentRepository;
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
+        this.userRepository = userRepository;
     }
 
     private BigDecimal resolveEffectiveBookPrice(Book book, List<Promotion> activePromotions) {
@@ -444,29 +449,7 @@ public class OrderServiceImpl implements OrderService {
                     new OrderStatusHistory(order, oldStatus, "CANCELED", user.getUsername())
             );
 
-            // Hoàn lại số lượng tồn kho (có khóa dữ liệu theo thứ tự BookID)
-            List<OrderDetail> details = new ArrayList<>(orderDetailRepository.findByOrder(order));
-            details.sort(Comparator.comparing(d -> d.getBook().getBookId()));
-            for (OrderDetail detail : details) {
-                Book lockedBook = bookRepository.findByIdWithLock(detail.getBook().getBookId()).orElse(null);
-                if (lockedBook != null) {
-                    int stock = lockedBook.getQuantity() != null ? lockedBook.getQuantity() : 0;
-                    lockedBook.setQuantity(stock + detail.getQuantity());
-                    bookRepository.save(lockedBook);
-                }
-            }
-
-            // Hoàn lại lượt dùng Voucher nếu đơn hàng có áp dụng voucher
-            if (order.getVoucherCode() != null && !order.getVoucherCode().isEmpty()) {
-                voucherRepository.findByCodeIgnoreCaseWithLock(order.getVoucherCode()).ifPresent(voucher -> {
-                    int used = voucher.getUsedCount() != null ? voucher.getUsedCount() : 0;
-                    voucher.setUsedCount(Math.max(0, used - 1));
-                    voucherRepository.save(voucher);
-
-                    userVoucherRepository.findByUserAndVoucher(user, voucher)
-                            .ifPresent(userVoucherRepository::delete);
-                });
-            }
+            restoreOrderInventoryAndVoucher(order);
 
             return CheckoutResponse.builder()
                     .orderId(order.getOrderId())
@@ -477,6 +460,33 @@ public class OrderServiceImpl implements OrderService {
                     .totalPrice(order.getTotalPrice())
                     .message("Thanh toán thất bại hoặc đã bị hủy. Số lượng tồn kho và mã giảm giá (nếu có) đã được hoàn lại.")
                     .build();
+        }
+    }
+
+    /**
+     * Hoàn lại tồn kho sách (có khóa dữ liệu) và hoàn lại lượt dùng Voucher khi đơn hàng bị hủy.
+     */
+    private void restoreOrderInventoryAndVoucher(Order order) {
+        List<OrderDetail> details = new ArrayList<>(orderDetailRepository.findByOrder(order));
+        details.sort(Comparator.comparing(d -> d.getBook().getBookId()));
+        for (OrderDetail detail : details) {
+            Book lockedBook = bookRepository.findByIdWithLock(detail.getBook().getBookId()).orElse(null);
+            if (lockedBook != null) {
+                int stock = lockedBook.getQuantity() != null ? lockedBook.getQuantity() : 0;
+                lockedBook.setQuantity(stock + detail.getQuantity());
+                bookRepository.save(lockedBook);
+            }
+        }
+
+        if (order.getVoucherCode() != null && !order.getVoucherCode().isEmpty() && order.getUser() != null) {
+            voucherRepository.findByCodeIgnoreCaseWithLock(order.getVoucherCode()).ifPresent(voucher -> {
+                int used = voucher.getUsedCount() != null ? voucher.getUsedCount() : 0;
+                voucher.setUsedCount(Math.max(0, used - 1));
+                voucherRepository.save(voucher);
+
+                userVoucherRepository.findByUserAndVoucher(order.getUser(), voucher)
+                        .ifPresent(userVoucherRepository::delete);
+            });
         }
     }
 
@@ -506,6 +516,139 @@ public class OrderServiceImpl implements OrderService {
         return result;
     }
 
+    @Override
+    public OrderDto cancelOrderByUser(User user, Integer orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
+
+        if (!order.getUser().getUserId().equals(user.getUserId())) {
+            throw new IllegalArgumentException("Bạn không có quyền hủy đơn hàng này!");
+        }
+
+        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
+        if (!"PENDING".equals(currentStatus)) {
+            throw new IllegalArgumentException("Chỉ có thể hủy đơn hàng khi đơn đang ở trạng thái Chờ xác nhận!");
+        }
+
+        order.setStatus("CANCELED");
+        orderRepository.save(order);
+
+        orderStatusHistoryRepository.save(
+                new OrderStatusHistory(order, currentStatus, "CANCELED", user.getUsername())
+        );
+
+        restoreOrderInventoryAndVoucher(order);
+
+        Payment payment = paymentRepository.findByOrder(order).orElse(null);
+        if (payment != null) {
+            if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+                payment.setPaymentStatus("REFUNDED");
+            } else if ("PENDING".equalsIgnoreCase(payment.getPaymentStatus())) {
+                payment.setPaymentStatus("FAILED");
+            }
+            paymentRepository.save(payment);
+        }
+
+        return convertToOrderDto(order);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrderDto> getAllOrdersForAdmin() {
+        List<Order> orders = orderRepository.findAllByOrderByOrderDateDesc();
+        List<OrderDto> result = new ArrayList<>();
+        for (Order order : orders) {
+            result.add(convertToOrderDto(order));
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserDTO> getActiveShippers() {
+        List<User> shippers = userRepository.findActiveShippers();
+        List<UserDTO> result = new ArrayList<>();
+        for (User s : shippers) {
+            UserDTO dto = new UserDTO();
+            dto.setUserId(s.getUserId());
+            dto.setUsername(s.getUsername());
+            dto.setFullName(s.getFullName());
+            dto.setEmail(s.getEmail());
+            dto.setPhone(s.getPhone());
+            dto.setRole(s.getRole());
+            result.add(dto);
+        }
+        return result;
+    }
+
+    @Override
+    public OrderDto updateOrderByAdmin(User admin, Integer orderId, UpdateOrderStatusRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Dữ liệu cập nhật đơn hàng không hợp lệ!");
+        }
+
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
+
+        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
+        if ("COMPLETED".equals(currentStatus) || "CANCELED".equals(currentStatus)) {
+            throw new IllegalArgumentException("Đơn hàng đã ở trạng thái kết thúc (" + currentStatus + "), không thể chỉnh sửa thêm!");
+        }
+
+        // Gán Shipper nếu Admin có chọn
+        if (request.getShipperId() != null) {
+            User shipper = userRepository.findById(request.getShipperId())
+                    .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Shipper được chọn!"));
+            String role = shipper.getRole() != null ? shipper.getRole().toLowerCase() : "";
+            if (!role.contains("shipper")) {
+                throw new IllegalArgumentException("Người dùng được chọn không có vai trò Shipper!");
+            }
+            order.setShipper(shipper);
+        }
+
+        // Cập nhật trạng thái mới (nếu có truyền)
+        if (request.getStatus() != null && !request.getStatus().trim().isEmpty()) {
+            String nextStatus = request.getStatus().trim().toUpperCase();
+            if (!ALLOWED_ORDER_STATUSES.contains(nextStatus)) {
+                throw new IllegalArgumentException("Trạng thái đơn hàng không hợp lệ: " + nextStatus);
+            }
+
+            if (!nextStatus.equals(currentStatus)) {
+                if ("SHIPPING".equals(nextStatus) && order.getShipper() == null) {
+                    throw new IllegalArgumentException("Vui lòng chọn Shipper phụ trách trước khi chuyển đơn sang Đang giao!");
+                }
+
+                order.setStatus(nextStatus);
+                orderStatusHistoryRepository.save(
+                        new OrderStatusHistory(order, currentStatus, nextStatus, admin.getUsername())
+                );
+
+                Payment payment = paymentRepository.findByOrder(order).orElse(null);
+
+                if ("CANCELED".equals(nextStatus)) {
+                    restoreOrderInventoryAndVoucher(order);
+                    if (payment != null) {
+                        if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+                            payment.setPaymentStatus("REFUNDED");
+                        } else if ("PENDING".equalsIgnoreCase(payment.getPaymentStatus())) {
+                            payment.setPaymentStatus("FAILED");
+                        }
+                        paymentRepository.save(payment);
+                    }
+                } else if ("COMPLETED".equals(nextStatus) && payment != null) {
+                    if ("COD".equalsIgnoreCase(payment.getPaymentMethod()) && !"SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+                        payment.setPaymentStatus("SUCCESS");
+                        payment.setPaidAt(LocalDateTime.now());
+                        paymentRepository.save(payment);
+                    }
+                }
+            }
+        }
+
+        Order saved = orderRepository.save(order);
+        return convertToOrderDto(saved);
+    }
+
     private OrderDto convertToOrderDto(Order order) {
         Payment payment = paymentRepository.findByOrder(order).orElse(null);
         List<OrderDetail> details = orderDetailRepository.findByOrder(order);
@@ -523,9 +666,21 @@ public class OrderServiceImpl implements OrderService {
                     .build());
         }
 
+        List<OrderStatusHistoryDto> historyDtos = new ArrayList<>();
+        for (OrderStatusHistory h : orderStatusHistoryRepository.findByOrderOrderByChangedAtDesc(order)) {
+            historyDtos.add(OrderStatusHistoryDto.builder()
+                    .historyId(h.getHistoryId())
+                    .oldStatus(h.getOldStatus())
+                    .newStatus(h.getNewStatus())
+                    .changedAt(h.getChangedAt())
+                    .changedBy(h.getChangedBy())
+                    .build());
+        }
+
         return OrderDto.builder()
                 .orderId(order.getOrderId())
                 .userId(order.getUser() != null ? order.getUser().getUserId() : null)
+                .customerUsername(order.getUser() != null ? order.getUser().getUsername() : null)
                 .totalPrice(order.getTotalPrice())
                 .shippingFee(order.getShippingFee())
                 .discountAmount(order.getDiscountAmount())
@@ -533,6 +688,9 @@ public class OrderServiceImpl implements OrderService {
                 .status(order.getStatus())
                 .orderDate(order.getOrderDate())
                 .shipperId(order.getShipper() != null ? order.getShipper().getUserId() : null)
+                .shipperName(order.getShipper() != null
+                        ? (order.getShipper().getFullName() != null ? order.getShipper().getFullName() : order.getShipper().getUsername())
+                        : null)
                 .receiverName(order.getReceiverName())
                 .receiverPhone(order.getReceiverPhone())
                 .receiverEmail(order.getReceiverEmail())
@@ -543,6 +701,7 @@ public class OrderServiceImpl implements OrderService {
                 .transactionCode(payment != null ? payment.getTransactionCode() : null)
                 .paidAt(payment != null ? payment.getPaidAt() : null)
                 .orderDetails(detailDtos)
+                .statusHistory(historyDtos)
                 .build();
     }
 }

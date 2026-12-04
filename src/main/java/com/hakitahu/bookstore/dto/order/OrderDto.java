@@ -16,6 +16,7 @@ import java.util.List;
 public class OrderDto {
     private Integer orderId;
     private Integer userId;
+    private String customerUsername;
     private BigDecimal totalPrice;
     private BigDecimal shippingFee;
     private BigDecimal discountAmount;
@@ -23,6 +24,7 @@ public class OrderDto {
     private String status;
     private LocalDateTime orderDate;
     private Integer shipperId;
+    private String shipperName;
     private String receiverName;
     private String receiverPhone;
     private String receiverEmail;
@@ -33,4 +35,5 @@ public class OrderDto {
     private String transactionCode;
     private LocalDateTime paidAt;
     private List<OrderDetailDto> orderDetails;
+    private List<OrderStatusHistoryDto> statusHistory;
 }
