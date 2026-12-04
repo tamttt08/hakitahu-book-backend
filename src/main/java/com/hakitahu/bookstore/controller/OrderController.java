@@ -1,6 +1,7 @@
 package com.hakitahu.bookstore.controller;
 
 import com.hakitahu.bookstore.dto.order.*;
+import com.hakitahu.bookstore.dto.response.UserDTO;
 import com.hakitahu.bookstore.entity.User;
 import com.hakitahu.bookstore.repository.UserRepository;
 import com.hakitahu.bookstore.service.OrderService;
@@ -117,5 +118,52 @@ public class OrderController {
         }
         List<OrderDto> orders = orderService.getMyOrders(user);
         return ResponseEntity.ok(orders);
+    }
+
+    // 5b. Người dùng tự hủy đơn hàng (khi đang Chờ xác nhận)
+    @PutMapping("/{orderId}/cancel")
+    public ResponseEntity<?> cancelMyOrder(Authentication authentication, @PathVariable Integer orderId) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            OrderDto updated = orderService.cancelOrderByUser(user, orderId);
+            return ResponseEntity.ok(updated);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // === DÀNH CHO ADMIN QUẢN LÝ ĐƠN HÀNG ===
+
+    // 6. Lấy toàn bộ đơn hàng trong hệ thống (Admin)
+    @GetMapping("/admin/all")
+    public ResponseEntity<?> getAllOrdersForAdmin() {
+        return ResponseEntity.ok(orderService.getAllOrdersForAdmin());
+    }
+
+    // 7. Lấy danh sách Shipper đang hoạt động để phân công giao hàng (Admin)
+    @GetMapping("/admin/shippers")
+    public ResponseEntity<?> getActiveShippers() {
+        List<UserDTO> shippers = orderService.getActiveShippers();
+        return ResponseEntity.ok(shippers);
+    }
+
+    // 8. Admin cập nhật trạng thái đơn hàng & gán Shipper
+    @PutMapping("/admin/{orderId}")
+    public ResponseEntity<?> updateOrderByAdmin(Authentication authentication,
+                                                @PathVariable Integer orderId,
+                                                @RequestBody UpdateOrderStatusRequest request) {
+        User admin = getCurrentUser(authentication);
+        if (admin == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            OrderDto updated = orderService.updateOrderByAdmin(admin, orderId, request);
+            return ResponseEntity.ok(updated);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
     }
 }
