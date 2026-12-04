@@ -103,6 +103,11 @@ public class AuthService {
             throw new RuntimeException("Vui lòng truy cập email để xác thực tài khoản trước khi đăng nhập!");
         }
 
+        // Chặn đăng nhập nếu tài khoản đã bị khóa
+        if (Boolean.FALSE.equals(user.getStatus())) {
+            throw new RuntimeException("Tài khoản của bạn đã bị khóa bởi quản trị viên!");
+        }
+
         // Ủy quyền cho Spring Security kiểm tra khớp mật khẩu
         Authentication authentication = authenticationManager.authenticate(
                 new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword())
