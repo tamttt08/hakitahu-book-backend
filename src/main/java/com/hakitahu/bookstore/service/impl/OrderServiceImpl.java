@@ -656,6 +656,88 @@ public class OrderServiceImpl implements OrderService {
         return convertToOrderDto(saved);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrderDto> getOrdersForShipper(User shipper) {
+        if (shipper == null || shipper.getUserId() == null) {
+            throw new IllegalArgumentException("Không xác định được thông tin Shipper!");
+        }
+        List<Order> orders = orderRepository.findByShipper_UserIdOrderByOrderDateDesc(shipper.getUserId());
+        List<OrderDto> result = new ArrayList<>();
+        for (Order order : orders) {
+            result.add(convertToOrderDto(order));
+        }
+        return result;
+    }
+
+    @Override
+    public OrderDto updateOrderByShipper(User shipper, Integer orderId, ShipperUpdateOrderRequest request) {
+        if (shipper == null || shipper.getUserId() == null) {
+            throw new IllegalArgumentException("Không xác định được thông tin Shipper!");
+        }
+        if (request == null || request.getStatus() == null || request.getStatus().trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng chọn trạng thái cập nhật (COMPLETED hoặc CANCELED)!");
+        }
+
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
+
+        if (order.getShipper() == null || !order.getShipper().getUserId().equals(shipper.getUserId())) {
+            throw new IllegalArgumentException("Bạn không được phân công giao đơn hàng #" + orderId);
+        }
+
+        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
+        if (!"SHIPPING".equals(currentStatus)) {
+            throw new IllegalArgumentException("Chỉ có thể cập nhật đơn hàng đang ở trạng thái Đang giao (SHIPPING)!");
+        }
+
+        String nextStatus = request.getStatus().trim().toUpperCase();
+        if (!"COMPLETED".equals(nextStatus) && !"CANCELED".equals(nextStatus)) {
+            throw new IllegalArgumentException("Shipper chỉ được cập nhật trạng thái COMPLETED hoặc CANCELED!");
+        }
+
+        String note = request.getNote() != null ? request.getNote().trim() : null;
+        if ("CANCELED".equals(nextStatus) && (note == null || note.isEmpty())) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do hủy / giao thất bại!");
+        }
+
+        order.setStatus(nextStatus);
+        orderStatusHistoryRepository.save(
+                new OrderStatusHistory(order, currentStatus, nextStatus, shipper.getUsername())
+        );
+        deliveryHistoryRepository.save(
+                new DeliveryHistory(order, shipper, nextStatus, note)
+        );
+
+        if (request.getProofImageUrl() != null && !request.getProofImageUrl().trim().isEmpty()) {
+            deliveryProofRepository.save(
+                    new DeliveryProof(order, shipper, request.getProofImageUrl().trim())
+            );
+        }
+
+        Payment payment = paymentRepository.findByOrder(order).orElse(null);
+        if ("COMPLETED".equals(nextStatus) && payment != null) {
+            if ("COD".equalsIgnoreCase(payment.getPaymentMethod()) && !"SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+                payment.setPaymentStatus("SUCCESS");
+                payment.setPaidAt(LocalDateTime.now());
+                paymentRepository.save(payment);
+            }
+        } else if ("CANCELED".equals(nextStatus)) {
+            restoreOrderInventoryAndVoucher(order);
+            if (payment != null) {
+                if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+                    payment.setPaymentStatus("REFUNDED");
+                } else if ("PENDING".equalsIgnoreCase(payment.getPaymentStatus())) {
+                    payment.setPaymentStatus("FAILED");
+                }
+                paymentRepository.save(payment);
+            }
+        }
+
+        Order saved = orderRepository.save(order);
+        return convertToOrderDto(saved);
+    }
+
     private OrderDto convertToOrderDto(Order order) {
         Payment payment = paymentRepository.findByOrder(order).orElse(null);
         List<OrderDetail> details = orderDetailRepository.findByOrder(order);
