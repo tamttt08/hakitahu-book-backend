@@ -49,6 +49,7 @@ public class SecurityConfig {
 				.csrf(csrf -> csrf.disable())
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.authorizeHttpRequests(auth -> auth
+						.requestMatchers("/error").permitAll()
 						.requestMatchers("/api/auth/**").permitAll()
 						.requestMatchers("/oauth2/**").permitAll()
 						.requestMatchers(org.springframework.http.HttpMethod.GET, "/api/categories/**").permitAll()
@@ -71,28 +72,24 @@ public class SecurityConfig {
 						.requestMatchers("/api/cart", "/api/cart/**").authenticated()
 						.requestMatchers("/api/orders/admin/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
+						.requestMatchers("/api/orders/shipper/**")
+						.hasAnyAuthority("shipper", "ROLE_shipper", "SHIPPER", "ROLE_SHIPPER")
 						.requestMatchers("/api/orders", "/api/orders/**").authenticated()
 						.anyRequest().authenticated())
 				.oauth2Login(oauth2 -> oauth2
 						.userInfoEndpoint(userInfo -> userInfo.userService(customOAuth2UserService))
 						.successHandler(oAuth2SuccessHandler))
-				// THÊM KHỐI NÀY VÀO ĐÂY: Xử lý lỗi cho các API
+				// Xử lý lỗi 401 / 403 trả về JSON trực tiếp, không forward qua /error để tránh redirect nhầm sang Google OAuth2
 				.exceptionHandling(exception -> exception
-						// Bắt lỗi 401 (Chưa có Token hoặc Token sai)
 						.authenticationEntryPoint((request, response, authException) -> {
-							if (request.getRequestURI().startsWith("/api/")) {
-								response.sendError(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED,
-										"Sai Token hoặc chưa đăng nhập");
-							} else {
-								response.sendRedirect("/oauth2/authorization/google");
-							}
+							response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_UNAUTHORIZED);
+							response.setContentType("application/json;charset=UTF-8");
+							response.getWriter().write("{\"message\":\"Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập!\"}");
 						})
-						// BẮT THÊM LỖI 403 (Có Token nhưng không phải Admin)
 						.accessDeniedHandler((request, response, accessDeniedException) -> {
-							if (request.getRequestURI().startsWith("/api/")) {
-								response.sendError(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN,
-										"Bạn không có quyền Admin");
-							}
+							response.setStatus(jakarta.servlet.http.HttpServletResponse.SC_FORBIDDEN);
+							response.setContentType("application/json;charset=UTF-8");
+							response.getWriter().write("{\"message\":\"Bạn không có quyền truy cập chức năng này!\"}");
 						}));
 
 		http.addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
