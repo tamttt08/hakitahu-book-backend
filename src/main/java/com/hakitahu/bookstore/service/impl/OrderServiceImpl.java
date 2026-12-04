@@ -34,8 +34,6 @@ public class OrderServiceImpl implements OrderService {
     private final PaymentRepository paymentRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final UserRepository userRepository;
-    private final DeliveryHistoryRepository deliveryHistoryRepository;
-    private final DeliveryProofRepository deliveryProofRepository;
 
     public OrderServiceImpl(CartRepository cartRepository,
                             CartItemRepository cartItemRepository,
@@ -47,9 +45,7 @@ public class OrderServiceImpl implements OrderService {
                             OrderDetailRepository orderDetailRepository,
                             PaymentRepository paymentRepository,
                             OrderStatusHistoryRepository orderStatusHistoryRepository,
-                            UserRepository userRepository,
-                            DeliveryHistoryRepository deliveryHistoryRepository,
-                            DeliveryProofRepository deliveryProofRepository) {
+                            UserRepository userRepository) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.bookRepository = bookRepository;
@@ -61,8 +57,6 @@ public class OrderServiceImpl implements OrderService {
         this.paymentRepository = paymentRepository;
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
         this.userRepository = userRepository;
-        this.deliveryHistoryRepository = deliveryHistoryRepository;
-        this.deliveryProofRepository = deliveryProofRepository;
     }
 
     private BigDecimal resolveEffectiveBookPrice(Book book, List<Promotion> activePromotions) {
@@ -602,6 +596,7 @@ public class OrderServiceImpl implements OrderService {
             throw new IllegalArgumentException("Đơn hàng đã ở trạng thái kết thúc (" + currentStatus + "), không thể chỉnh sửa thêm!");
         }
 
+        // Gán Shipper nếu Admin có chọn
         if (request.getShipperId() != null) {
             User shipper = userRepository.findById(request.getShipperId())
                     .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy Shipper được chọn!"));
@@ -612,6 +607,7 @@ public class OrderServiceImpl implements OrderService {
             order.setShipper(shipper);
         }
 
+        // Cập nhật trạng thái mới (nếu có truyền)
         if (request.getStatus() != null && !request.getStatus().trim().isEmpty()) {
             String nextStatus = request.getStatus().trim().toUpperCase();
             if (!ALLOWED_ORDER_STATUSES.contains(nextStatus)) {
@@ -654,81 +650,6 @@ public class OrderServiceImpl implements OrderService {
         return convertToOrderDto(saved);
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public List<OrderDto> getOrdersForShipper(User shipper) {
-        List<Order> orders = orderRepository.findByShipperOrderByOrderDateDesc(shipper);
-        List<OrderDto> result = new ArrayList<>();
-        for (Order order : orders) {
-            result.add(convertToOrderDto(order));
-        }
-        return result;
-    }
-
-    @Override
-    public OrderDto updateOrderByShipper(User shipper, Integer orderId, ShipperUpdateOrderRequest request) {
-        if (request == null || request.getStatus() == null || request.getStatus().trim().isEmpty()) {
-            throw new IllegalArgumentException("Vui lòng chọn trạng thái giao hàng hợp lệ!");
-        }
-
-        Order order = orderRepository.findById(orderId)
-                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
-
-        if (order.getShipper() == null || !order.getShipper().getUserId().equals(shipper.getUserId())) {
-            throw new IllegalArgumentException("Đơn hàng #" + orderId + " không thuộc quyền phụ trách của bạn!");
-        }
-
-        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "";
-        if (!"SHIPPING".equals(currentStatus)) {
-            throw new IllegalArgumentException("Chỉ có thể cập nhật đơn hàng đang ở trạng thái Đang giao!");
-        }
-
-        String nextStatus = request.getStatus().trim().toUpperCase();
-        if (!"COMPLETED".equals(nextStatus) && !"CANCELED".equals(nextStatus)) {
-            throw new IllegalArgumentException("Shipper chỉ có thể cập nhật sang Hoàn thành (COMPLETED) hoặc Giao thất bại/Hủy (CANCELED)!");
-        }
-
-        order.setStatus(nextStatus);
-        orderRepository.save(order);
-
-        orderStatusHistoryRepository.save(
-                new OrderStatusHistory(order, currentStatus, nextStatus, shipper.getUsername())
-        );
-
-        String note = request.getNote() != null ? request.getNote().trim() : null;
-        deliveryHistoryRepository.save(
-                new DeliveryHistory(order, shipper, nextStatus, note)
-        );
-
-        if (request.getProofImageUrl() != null && !request.getProofImageUrl().trim().isEmpty()) {
-            deliveryProofRepository.save(
-                    new DeliveryProof(order, shipper, request.getProofImageUrl().trim())
-            );
-        }
-
-        Payment payment = paymentRepository.findByOrder(order).orElse(null);
-        if ("COMPLETED".equals(nextStatus)) {
-            if (payment != null && "COD".equalsIgnoreCase(payment.getPaymentMethod())
-                    && !"SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
-                payment.setPaymentStatus("SUCCESS");
-                payment.setPaidAt(LocalDateTime.now());
-                paymentRepository.save(payment);
-            }
-        } else {
-            restoreOrderInventoryAndVoucher(order);
-            if (payment != null) {
-                if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
-                    payment.setPaymentStatus("REFUNDED");
-                } else if ("PENDING".equalsIgnoreCase(payment.getPaymentStatus())) {
-                    payment.setPaymentStatus("FAILED");
-                }
-                paymentRepository.save(payment);
-            }
-        }
-
-        return convertToOrderDto(order);
-    }
-
     private OrderDto convertToOrderDto(Order order) {
         Payment payment = paymentRepository.findByOrder(order).orElse(null);
         List<OrderDetail> details = orderDetailRepository.findByOrder(order);
@@ -756,12 +677,6 @@ public class OrderServiceImpl implements OrderService {
                     .changedBy(h.getChangedBy())
                     .build());
         }
-
-        List<DeliveryProof> proofs = deliveryProofRepository.findByOrderOrderByCreatedAtDesc(order);
-        String latestProofUrl = proofs.isEmpty() ? null : proofs.get(0).getImageUrl();
-
-        List<DeliveryHistory> deliveryLogs = deliveryHistoryRepository.findByOrderOrderByUpdatedAtDesc(order);
-        String latestDeliveryNote = deliveryLogs.isEmpty() ? null : deliveryLogs.get(0).getNote();
 
         return OrderDto.builder()
                 .orderId(order.getOrderId())

@@ -71,8 +71,6 @@ public class SecurityConfig {
 						.requestMatchers("/api/cart", "/api/cart/**").authenticated()
 						.requestMatchers("/api/orders/admin/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
-						.requestMatchers("/api/orders/shipper/**")
-						.hasAnyAuthority("shipper", "ROLE_shipper", "SHIPPER", "ROLE_SHIPPER")
 						.requestMatchers("/api/orders", "/api/orders/**").authenticated()
 						.anyRequest().authenticated())
 				.oauth2Login(oauth2 -> oauth2

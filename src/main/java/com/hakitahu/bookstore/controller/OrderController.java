@@ -166,33 +166,4 @@ public class OrderController {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         }
     }
-
-    // === DÀNH CHO SHIPPER GIAO HÀNG ===
-
-    // 9. Lấy danh sách đơn hàng được phân công cho Shipper đang đăng nhập
-    @GetMapping("/shipper/my-deliveries")
-    public ResponseEntity<?> getMyDeliveries(Authentication authentication) {
-        User shipper = getCurrentUser(authentication);
-        if (shipper == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
-        }
-        return ResponseEntity.ok(orderService.getOrdersForShipper(shipper));
-    }
-
-    // 10. Shipper cập nhật trạng thái giao hàng (Hoàn thành / Hủy giao) kèm ảnh & ghi chú
-    @PutMapping("/shipper/{orderId}")
-    public ResponseEntity<?> updateOrderByShipper(Authentication authentication,
-                                                  @PathVariable Integer orderId,
-                                                  @RequestBody ShipperUpdateOrderRequest request) {
-        User shipper = getCurrentUser(authentication);
-        if (shipper == null) {
-            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
-        }
-        try {
-            OrderDto updated = orderService.updateOrderByShipper(shipper, orderId, request);
-            return ResponseEntity.ok(updated);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-        }
-    }
 }

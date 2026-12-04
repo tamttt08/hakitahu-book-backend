@@ -10,6 +10,5 @@ import java.util.List;
 @Repository
 public interface OrderRepository extends JpaRepository<Order, Integer> {
     List<Order> findByUserOrderByOrderDateDesc(User user);
-    List<Order> findByShipperOrderByOrderDateDesc(User shipper);
     List<Order> findAllByOrderByOrderDateDesc();
 }
