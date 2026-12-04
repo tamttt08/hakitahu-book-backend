@@ -34,6 +34,8 @@ public class OrderServiceImpl implements OrderService {
     private final PaymentRepository paymentRepository;
     private final OrderStatusHistoryRepository orderStatusHistoryRepository;
     private final UserRepository userRepository;
+    private final DeliveryHistoryRepository deliveryHistoryRepository;
+    private final DeliveryProofRepository deliveryProofRepository;
 
     public OrderServiceImpl(CartRepository cartRepository,
                             CartItemRepository cartItemRepository,
@@ -45,7 +47,9 @@ public class OrderServiceImpl implements OrderService {
                             OrderDetailRepository orderDetailRepository,
                             PaymentRepository paymentRepository,
                             OrderStatusHistoryRepository orderStatusHistoryRepository,
-                            UserRepository userRepository) {
+                            UserRepository userRepository,
+                            DeliveryHistoryRepository deliveryHistoryRepository,
+                            DeliveryProofRepository deliveryProofRepository) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.bookRepository = bookRepository;
@@ -57,6 +61,8 @@ public class OrderServiceImpl implements OrderService {
         this.paymentRepository = paymentRepository;
         this.orderStatusHistoryRepository = orderStatusHistoryRepository;
         this.userRepository = userRepository;
+        this.deliveryHistoryRepository = deliveryHistoryRepository;
+        this.deliveryProofRepository = deliveryProofRepository;
     }
 
     private BigDecimal resolveEffectiveBookPrice(Book book, List<Promotion> activePromotions) {
@@ -677,6 +683,12 @@ public class OrderServiceImpl implements OrderService {
                     .changedBy(h.getChangedBy())
                     .build());
         }
+
+        List<DeliveryProof> proofs = deliveryProofRepository.findByOrderOrderByCreatedAtDesc(order);
+        String latestProofUrl = proofs.isEmpty() ? null : proofs.get(0).getImageUrl();
+
+        List<DeliveryHistory> deliveryLogs = deliveryHistoryRepository.findByOrderOrderByUpdatedAtDesc(order);
+        String latestDeliveryNote = deliveryLogs.isEmpty() ? null : deliveryLogs.get(0).getNote();
 
         return OrderDto.builder()
                 .orderId(order.getOrderId())
