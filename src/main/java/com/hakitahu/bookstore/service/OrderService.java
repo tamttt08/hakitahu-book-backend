@@ -19,4 +19,8 @@ public interface OrderService {
     List<OrderDto> getAllOrdersForAdmin();
     List<UserDTO> getActiveShippers();
     OrderDto updateOrderByAdmin(User admin, Integer orderId, UpdateOrderStatusRequest request);
+
+    // Dành cho Shipper giao hàng
+    List<OrderDto> getOrdersForShipper(User shipper);
+    OrderDto updateOrderByShipper(User shipper, Integer orderId, ShipperUpdateOrderRequest request);
 }
