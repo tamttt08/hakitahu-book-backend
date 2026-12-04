@@ -34,6 +34,8 @@ public class OrderDto {
     private String paymentStatus;
     private String transactionCode;
     private LocalDateTime paidAt;
+    private String deliveryProofUrl;
+    private String deliveryNote;
     private List<OrderDetailDto> orderDetails;
     private List<OrderStatusHistoryDto> statusHistory;
 }

@@ -498,7 +498,8 @@ public class OrderServiceImpl implements OrderService {
 
         String role = user.getRole() != null ? user.getRole().toLowerCase() : "";
         boolean isAdmin = "admin".equals(role) || "role_admin".equals(role);
-        if (!isAdmin && !order.getUser().getUserId().equals(user.getUserId())) {
+        boolean isAssignedShipper = order.getShipper() != null && order.getShipper().getUserId().equals(user.getUserId());
+        if (!isAdmin && !isAssignedShipper && !order.getUser().getUserId().equals(user.getUserId())) {
             throw new IllegalArgumentException("Bạn không có quyền xem đơn hàng này!");
         }
 
@@ -700,6 +701,8 @@ public class OrderServiceImpl implements OrderService {
                 .paymentStatus(payment != null ? payment.getPaymentStatus() : null)
                 .transactionCode(payment != null ? payment.getTransactionCode() : null)
                 .paidAt(payment != null ? payment.getPaidAt() : null)
+                .deliveryProofUrl(latestProofUrl)
+                .deliveryNote(latestDeliveryNote)
                 .orderDetails(detailDtos)
                 .statusHistory(historyDtos)
                 .build();
