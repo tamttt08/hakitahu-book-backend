@@ -33,6 +33,9 @@ public class Review {
     @Column(name = "Comment", columnDefinition = "NVARCHAR(MAX)")
     private String comment;
 
+    @Column(name = "Status", nullable = false)
+    private Boolean status = true;
+
     @Column(name = "CreatedAt", updatable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 }
