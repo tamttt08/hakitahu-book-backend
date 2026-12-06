@@ -156,6 +156,7 @@ CREATE TABLE Reviews (
     OrderDetailID INT NOT NULL,
     Rating INT CHECK (Rating BETWEEN 1 AND 5),
     Comment NVARCHAR(MAX),
+    Status BIT NOT NULL DEFAULT 1,
     CreatedAt DATETIME DEFAULT GETDATE(),
 
     FOREIGN KEY (UserID) REFERENCES Users(UserID),
