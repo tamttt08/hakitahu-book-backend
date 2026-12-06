@@ -1,11 +1,14 @@
 package com.hakitahu.bookstore.controller;
 
 import com.hakitahu.bookstore.entity.Book;
+import com.hakitahu.bookstore.repository.ReviewRepository;
 import com.hakitahu.bookstore.service.BookService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/books")
@@ -13,19 +16,45 @@ import java.util.List;
 public class BookController {
 
     private final BookService bookService;
+    private final ReviewRepository reviewRepository;
 
-    public BookController(BookService bookService) {
+    public BookController(BookService bookService, ReviewRepository reviewRepository) {
         this.bookService = bookService;
+        this.reviewRepository = reviewRepository;
+    }
+
+    private void attachRatingSummaries(List<Book> books) {
+        Map<Integer, Object[]> summaryMap = new HashMap<>();
+        for (Object[] row : reviewRepository.findBookRatingSummaries()) {
+            if (row[0] != null) {
+                summaryMap.put(((Number) row[0]).intValue(), row);
+            }
+        }
+        for (Book b : books) {
+            Object[] row = summaryMap.get(b.getBookId());
+            if (row != null) {
+                double avg = row[1] != null ? ((Number) row[1]).doubleValue() : 0.0;
+                b.setAverageRating(Math.round(avg * 10.0) / 10.0);
+                b.setReviewCount(row[2] != null ? ((Number) row[2]).longValue() : 0L);
+            } else {
+                b.setAverageRating(0.0);
+                b.setReviewCount(0L);
+            }
+        }
     }
 
     @GetMapping
     public ResponseEntity<List<Book>> getAllBooks() {
-        return ResponseEntity.ok(bookService.getAllBooks());
+        List<Book> books = bookService.getAllBooks();
+        attachRatingSummaries(books);
+        return ResponseEntity.ok(books);
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Book> getBookById(@PathVariable Integer id) {
-        return ResponseEntity.ok(bookService.getBookById(id));
+        Book book = bookService.getBookById(id);
+        attachRatingSummaries(List.of(book));
+        return ResponseEntity.ok(book);
     }
 
     @PostMapping

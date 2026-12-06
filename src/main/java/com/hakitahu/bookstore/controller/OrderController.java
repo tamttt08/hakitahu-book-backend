@@ -135,6 +135,37 @@ public class OrderController {
         }
     }
 
+    // 5c. Người dùng xác nhận đã nhận được hàng (DELIVERED -> COMPLETED)
+    @PutMapping("/{orderId}/confirm-received")
+    public ResponseEntity<?> confirmReceived(Authentication authentication, @PathVariable Integer orderId) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            return ResponseEntity.ok(orderService.confirmReceivedByUser(user, orderId));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    // 5d. Người dùng yêu cầu Trả hàng / Hoàn tiền (DELIVERED -> RETURN_REQUESTED)
+    @PutMapping("/{orderId}/return-request")
+    public ResponseEntity<?> requestReturn(Authentication authentication,
+                                           @PathVariable Integer orderId,
+                                           @RequestBody(required = false) Map<String, String> body) {
+        User user = getCurrentUser(authentication);
+        if (user == null) {
+            return ResponseEntity.status(401).body(Map.of("message", "Vui lòng đăng nhập!"));
+        }
+        try {
+            String reason = body != null ? body.get("reason") : null;
+            return ResponseEntity.ok(orderService.requestReturnByUser(user, orderId, reason));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
     // === DÀNH CHO ADMIN QUẢN LÝ ĐƠN HÀNG ===
 
     // 6. Lấy toàn bộ đơn hàng trong hệ thống (Admin)

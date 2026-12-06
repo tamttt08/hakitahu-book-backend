@@ -66,6 +66,7 @@ public class SecurityConfig {
 						.requestMatchers("/api/vouchers", "/api/vouchers/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
 						.requestMatchers(HttpMethod.GET, "/api/promotions/active").permitAll()
+						.requestMatchers(HttpMethod.GET, "/api/reviews/book/**").permitAll()
 						.requestMatchers("/api/promotions", "/api/promotions/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
 						.requestMatchers("/api/profile", "/api/profile/**").authenticated()

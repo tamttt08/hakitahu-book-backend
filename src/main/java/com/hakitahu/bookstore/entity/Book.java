@@ -45,4 +45,10 @@ public class Book {
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "CategoryID")
     private Category category;
+
+    @Transient
+    private Double averageRating;
+
+    @Transient
+    private Long reviewCount;
 }

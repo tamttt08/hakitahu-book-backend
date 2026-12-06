@@ -14,6 +14,8 @@ public interface OrderService {
     OrderDto getOrderById(User user, Integer orderId);
     List<OrderDto> getMyOrders(User user);
     OrderDto cancelOrderByUser(User user, Integer orderId);
+    OrderDto confirmReceivedByUser(User user, Integer orderId);
+    OrderDto requestReturnByUser(User user, Integer orderId, String reason);
 
     // Dành cho Admin quản lý đơn hàng
     List<OrderDto> getAllOrdersForAdmin();

@@ -21,7 +21,9 @@ public class OrderServiceImpl implements OrderService {
     private static final BigDecimal FREE_SHIPPING_THRESHOLD = new BigDecimal("250000");
     private static final BigDecimal STANDARD_SHIPPING_FEE = new BigDecimal("30000");
     private static final Set<String> ALLOWED_PAYMENT_METHODS = Set.of("COD", "VNPAY", "MOMO", "BANK_TRANSFER");
-    private static final Set<String> ALLOWED_ORDER_STATUSES = Set.of("PENDING", "CONFIRMED", "SHIPPING", "COMPLETED", "CANCELED");
+    private static final Set<String> ALLOWED_ORDER_STATUSES = Set.of(
+            "PENDING", "CONFIRMED", "SHIPPING", "DELIVERED", "COMPLETED", "CANCELED", "RETURN_REQUESTED", "RETURNED"
+    );
 
     private final CartRepository cartRepository;
     private final CartItemRepository cartItemRepository;
@@ -598,7 +600,7 @@ public class OrderServiceImpl implements OrderService {
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
 
         String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
-        if ("COMPLETED".equals(currentStatus) || "CANCELED".equals(currentStatus)) {
+        if ("COMPLETED".equals(currentStatus) || "CANCELED".equals(currentStatus) || "RETURNED".equals(currentStatus)) {
             throw new IllegalArgumentException("Đơn hàng đã ở trạng thái kết thúc (" + currentStatus + "), không thể chỉnh sửa thêm!");
         }
 
@@ -632,7 +634,7 @@ public class OrderServiceImpl implements OrderService {
 
                 Payment payment = paymentRepository.findByOrder(order).orElse(null);
 
-                if ("CANCELED".equals(nextStatus)) {
+                if ("CANCELED".equals(nextStatus) || "RETURNED".equals(nextStatus)) {
                     restoreOrderInventoryAndVoucher(order);
                     if (payment != null) {
                         if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
@@ -642,7 +644,7 @@ public class OrderServiceImpl implements OrderService {
                         }
                         paymentRepository.save(payment);
                     }
-                } else if ("COMPLETED".equals(nextStatus) && payment != null) {
+                } else if (("COMPLETED".equals(nextStatus) || "DELIVERED".equals(nextStatus)) && payment != null) {
                     if ("COD".equalsIgnoreCase(payment.getPaymentMethod()) && !"SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
                         payment.setPaymentStatus("SUCCESS");
                         payment.setPaidAt(LocalDateTime.now());
@@ -653,6 +655,50 @@ public class OrderServiceImpl implements OrderService {
         }
 
         Order saved = orderRepository.save(order);
+        return convertToOrderDto(saved);
+    }
+
+    @Override
+    public OrderDto confirmReceivedByUser(User user, Integer orderId) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
+        if (!order.getUser().getUserId().equals(user.getUserId())) {
+            throw new IllegalArgumentException("Bạn không có quyền xác nhận đơn hàng này!");
+        }
+        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
+        if (!"DELIVERED".equals(currentStatus)) {
+            throw new IllegalArgumentException("Chỉ có thể xác nhận đã nhận hàng khi đơn ở trạng thái Đã giao (DELIVERED)!");
+        }
+        order.setStatus("COMPLETED");
+        Order saved = orderRepository.save(order);
+        orderStatusHistoryRepository.save(
+                new OrderStatusHistory(order, currentStatus, "COMPLETED", user.getUsername())
+        );
+        return convertToOrderDto(saved);
+    }
+
+    @Override
+    public OrderDto requestReturnByUser(User user, Integer orderId, String reason) {
+        Order order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
+        if (!order.getUser().getUserId().equals(user.getUserId())) {
+            throw new IllegalArgumentException("Bạn không có quyền yêu cầu trả hàng cho đơn này!");
+        }
+        String currentStatus = order.getStatus() != null ? order.getStatus().toUpperCase() : "PENDING";
+        if (!"DELIVERED".equals(currentStatus)) {
+            throw new IllegalArgumentException("Chỉ có thể yêu cầu trả hàng/hoàn tiền khi đơn ở trạng thái Đã giao (DELIVERED)!");
+        }
+        String cleanReason = reason != null ? reason.trim() : "";
+        if (cleanReason.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do trả hàng / hoàn tiền!");
+        }
+        order.setStatus("RETURN_REQUESTED");
+        String existingNote = order.getNote() != null && !order.getNote().isBlank() ? order.getNote() + " | " : "";
+        order.setNote(existingNote + "[Trả hàng/Hoàn tiền]: " + cleanReason);
+        Order saved = orderRepository.save(order);
+        orderStatusHistoryRepository.save(
+                new OrderStatusHistory(order, currentStatus, "RETURN_REQUESTED", user.getUsername())
+        );
         return convertToOrderDto(saved);
     }
 
@@ -692,8 +738,8 @@ public class OrderServiceImpl implements OrderService {
         }
 
         String nextStatus = request.getStatus().trim().toUpperCase();
-        if (!"COMPLETED".equals(nextStatus) && !"CANCELED".equals(nextStatus)) {
-            throw new IllegalArgumentException("Shipper chỉ được cập nhật trạng thái COMPLETED hoặc CANCELED!");
+        if (!"DELIVERED".equals(nextStatus) && !"COMPLETED".equals(nextStatus) && !"CANCELED".equals(nextStatus)) {
+            throw new IllegalArgumentException("Shipper chỉ được cập nhật trạng thái DELIVERED, COMPLETED hoặc CANCELED!");
         }
 
         String note = request.getNote() != null ? request.getNote().trim() : null;
@@ -716,7 +762,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         Payment payment = paymentRepository.findByOrder(order).orElse(null);
-        if ("COMPLETED".equals(nextStatus) && payment != null) {
+        if (("DELIVERED".equals(nextStatus) || "COMPLETED".equals(nextStatus)) && payment != null) {
             if ("COD".equalsIgnoreCase(payment.getPaymentMethod()) && !"SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
                 payment.setPaymentStatus("SUCCESS");
                 payment.setPaidAt(LocalDateTime.now());
