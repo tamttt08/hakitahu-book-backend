@@ -584,6 +584,7 @@ public class OrderServiceImpl implements OrderService {
             dto.setFullName(s.getFullName());
             dto.setEmail(s.getEmail());
             dto.setPhone(s.getPhone());
+            dto.setAddress(s.getAddress());
             dto.setRole(s.getRole());
             result.add(dto);
         }
