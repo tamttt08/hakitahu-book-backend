@@ -2,6 +2,7 @@ package com.hakitahu.bookstore.controller;
 
 import com.hakitahu.bookstore.entity.Book;
 import com.hakitahu.bookstore.repository.ReviewRepository;
+import com.hakitahu.bookstore.service.AiSearchService;
 import com.hakitahu.bookstore.service.BookService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -17,10 +18,12 @@ public class BookController {
 
     private final BookService bookService;
     private final ReviewRepository reviewRepository;
+    private final AiSearchService aiSearchService;
 
-    public BookController(BookService bookService, ReviewRepository reviewRepository) {
+    public BookController(BookService bookService, ReviewRepository reviewRepository, AiSearchService aiSearchService) {
         this.bookService = bookService;
         this.reviewRepository = reviewRepository;
+        this.aiSearchService = aiSearchService;
     }
 
     private void attachRatingSummaries(List<Book> books) {
@@ -55,6 +58,17 @@ public class BookController {
         Book book = bookService.getBookById(id);
         attachRatingSummaries(List.of(book));
         return ResponseEntity.ok(book);
+    }
+
+    @SuppressWarnings("unchecked")
+    @GetMapping("/ai-search")
+    public ResponseEntity<Map<String, Object>> aiSearchBooks(@RequestParam(required = false, defaultValue = "") String q) {
+        Map<String, Object> res = aiSearchService.searchBooksWithAi(q);
+        List<Book> books = (List<Book>) res.get("books");
+        if (books != null && !books.isEmpty()) {
+            attachRatingSummaries(books);
+        }
+        return ResponseEntity.ok(res);
     }
 
     @PostMapping
