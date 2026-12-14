@@ -108,8 +108,8 @@ public class VoucherController {
         if (v.getCode() == null || v.getCode().trim().isEmpty()) {
             return "Mã voucher không được để trống!";
         }
-        if (v.getDiscountType() == null || (!"PERCENT".equals(v.getDiscountType()) && !"FIXED".equals(v.getDiscountType()))) {
-            return "Loại giảm giá phải là PERCENT hoặc FIXED!";
+        if (v.getDiscountType() == null || (!"PERCENT".equals(v.getDiscountType()) && !"FIXED".equals(v.getDiscountType()) && !"FREESHIP".equals(v.getDiscountType()))) {
+            return "Loại giảm giá phải là PERCENT, FIXED hoặc FREESHIP!";
         }
         if (v.getDiscountValue() == null || v.getDiscountValue().compareTo(BigDecimal.ZERO) <= 0) {
             return "Giá trị giảm phải lớn hơn 0!";

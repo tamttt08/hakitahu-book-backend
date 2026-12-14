@@ -162,6 +162,11 @@ public class OrderServiceImpl implements OrderService {
             if (voucher.getMaxDiscount() != null && discount.compareTo(voucher.getMaxDiscount()) > 0) {
                 discount = voucher.getMaxDiscount();
             }
+        } else if ("FREESHIP".equalsIgnoreCase(voucher.getDiscountType())) {
+            BigDecimal maxShip = voucher.getDiscountValue() != null && voucher.getDiscountValue().compareTo(BigDecimal.ZERO) > 0
+                    ? voucher.getDiscountValue()
+                    : STANDARD_SHIPPING_FEE;
+            discount = STANDARD_SHIPPING_FEE.min(maxShip);
         } else {
             discount = voucher.getDiscountValue() != null ? voucher.getDiscountValue() : BigDecimal.ZERO;
         }
@@ -277,9 +282,7 @@ public class OrderServiceImpl implements OrderService {
         }
 
         // 4. Tính phí vận chuyển & kiểm tra Voucher (nếu có)
-        BigDecimal shippingFee = subtotal.compareTo(FREE_SHIPPING_THRESHOLD) >= 0
-                ? BigDecimal.ZERO
-                : STANDARD_SHIPPING_FEE;
+        BigDecimal shippingFee = STANDARD_SHIPPING_FEE;
 
         BigDecimal discountAmount = BigDecimal.ZERO;
         String appliedVoucherCode = null;
@@ -289,7 +292,7 @@ public class OrderServiceImpl implements OrderService {
             Voucher voucher = voucherRepository.findByCodeIgnoreCaseWithLock(code)
                     .orElseThrow(() -> new IllegalArgumentException("Mã giảm giá \"" + code.toUpperCase() + "\" không tồn tại!"));
 
-            discountAmount = computeVoucherDiscount(voucher, user, subtotal);
+            discountAmount = discountAmount.add(computeVoucherDiscount(voucher, user, subtotal));
             appliedVoucherCode = voucher.getCode();
 
             int used = voucher.getUsedCount() != null ? voucher.getUsedCount() : 0;
@@ -297,6 +300,26 @@ public class OrderServiceImpl implements OrderService {
             voucherRepository.save(voucher);
 
             userVoucherRepository.save(new UserVoucher(user, voucher));
+        }
+
+        if (request.getFreeshipCode() != null && !request.getFreeshipCode().trim().isEmpty()) {
+            String fCode = request.getFreeshipCode().trim();
+            Voucher fVoucher = voucherRepository.findByCodeIgnoreCaseWithLock(fCode)
+                    .orElseThrow(() -> new IllegalArgumentException("Mã Freeship \"" + fCode.toUpperCase() + "\" không tồn tại!"));
+            if (!"FREESHIP".equalsIgnoreCase(fVoucher.getDiscountType())) {
+                throw new IllegalArgumentException("Mã \"" + fVoucher.getCode() + "\" không phải là mã miễn phí vận chuyển!");
+            }
+
+            discountAmount = discountAmount.add(computeVoucherDiscount(fVoucher, user, subtotal));
+            appliedVoucherCode = appliedVoucherCode != null
+                    ? appliedVoucherCode + ", " + fVoucher.getCode()
+                    : fVoucher.getCode();
+
+            int used = fVoucher.getUsedCount() != null ? fVoucher.getUsedCount() : 0;
+            fVoucher.setUsedCount(used + 1);
+            voucherRepository.save(fVoucher);
+
+            userVoucherRepository.save(new UserVoucher(user, fVoucher));
         }
 
         BigDecimal totalPrice = subtotal.add(shippingFee).subtract(discountAmount).max(BigDecimal.ZERO);

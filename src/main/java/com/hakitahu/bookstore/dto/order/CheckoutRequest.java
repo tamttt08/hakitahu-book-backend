@@ -13,6 +13,7 @@ public class CheckoutRequest {
     private String note;
     private String paymentMethod; // COD, VNPAY, MOMO, BANK_TRANSFER
     private String voucherCode;
+    private String freeshipCode;
     private Boolean fromCart = true; // true: thanh toán từ giỏ hàng, false: Mua ngay (không xóa giỏ)
     private List<CheckoutItemRequest> items;
 }
