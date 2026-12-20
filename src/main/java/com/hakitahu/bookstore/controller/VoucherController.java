@@ -1,14 +1,20 @@
 package com.hakitahu.bookstore.controller;
 
+import com.hakitahu.bookstore.entity.User;
 import com.hakitahu.bookstore.entity.Voucher;
+import com.hakitahu.bookstore.repository.UserRepository;
+import com.hakitahu.bookstore.repository.UserVoucherRepository;
 import com.hakitahu.bookstore.repository.VoucherRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/vouchers")
@@ -16,9 +22,15 @@ import java.util.List;
 public class VoucherController {
 
     private final VoucherRepository voucherRepository;
+    private final UserRepository userRepository;
+    private final UserVoucherRepository userVoucherRepository;
 
-    public VoucherController(VoucherRepository voucherRepository) {
+    public VoucherController(VoucherRepository voucherRepository,
+                             UserRepository userRepository,
+                             UserVoucherRepository userVoucherRepository) {
         this.voucherRepository = voucherRepository;
+        this.userRepository = userRepository;
+        this.userVoucherRepository = userVoucherRepository;
     }
 
     // 1. Lấy tất cả voucher (Admin)
@@ -27,10 +39,25 @@ public class VoucherController {
         return ResponseEntity.ok(voucherRepository.findAllByOrderByVoucherIdDesc());
     }
 
-    // 2. Lấy các voucher đang khả dụng (Public - cho trang Khuyến mãi & Giỏ hàng)
+    // 2. Lấy các voucher đang khả dụng (Public - ẩn các mã mà user đang đăng nhập đã sử dụng)
     @GetMapping("/active")
-    public ResponseEntity<List<Voucher>> getActiveVouchers() {
-        return ResponseEntity.ok(voucherRepository.findActiveVouchers(LocalDateTime.now()));
+    public ResponseEntity<List<Voucher>> getActiveVouchers(Authentication authentication) {
+        List<Voucher> active = voucherRepository.findActiveVouchers(LocalDateTime.now());
+        if (authentication != null && authentication.getName() != null) {
+            String principal = authentication.getName();
+            User user = userRepository.findByUsername(principal)
+                    .or(() -> userRepository.findByEmail(principal))
+                    .orElse(null);
+            if (user != null) {
+                Set<Integer> usedIds = new HashSet<>(userVoucherRepository.findUsedVoucherIdsByUserId(user.getUserId()));
+                if (!usedIds.isEmpty()) {
+                    active = active.stream()
+                            .filter(v -> !usedIds.contains(v.getVoucherId()))
+                            .toList();
+                }
+            }
+        }
+        return ResponseEntity.ok(active);
     }
 
     // 3. Admin tạo mới voucher

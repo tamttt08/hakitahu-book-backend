@@ -5,6 +5,8 @@ import com.hakitahu.bookstore.dto.response.UserDTO;
 import com.hakitahu.bookstore.entity.*;
 import com.hakitahu.bookstore.repository.*;
 import com.hakitahu.bookstore.service.OrderService;
+import com.hakitahu.bookstore.service.PayOsService;
+import com.hakitahu.bookstore.service.VnPayService;
 import com.hakitahu.bookstore.util.PromotionPriceUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +40,8 @@ public class OrderServiceImpl implements OrderService {
     private final UserRepository userRepository;
     private final DeliveryHistoryRepository deliveryHistoryRepository;
     private final DeliveryProofRepository deliveryProofRepository;
+    private final VnPayService vnPayService;
+    private final PayOsService payOsService;
 
     public OrderServiceImpl(CartRepository cartRepository,
                             CartItemRepository cartItemRepository,
@@ -51,7 +55,9 @@ public class OrderServiceImpl implements OrderService {
                             OrderStatusHistoryRepository orderStatusHistoryRepository,
                             UserRepository userRepository,
                             DeliveryHistoryRepository deliveryHistoryRepository,
-                            DeliveryProofRepository deliveryProofRepository) {
+                            DeliveryProofRepository deliveryProofRepository,
+                            VnPayService vnPayService,
+                            PayOsService payOsService) {
         this.cartRepository = cartRepository;
         this.cartItemRepository = cartItemRepository;
         this.bookRepository = bookRepository;
@@ -65,6 +71,8 @@ public class OrderServiceImpl implements OrderService {
         this.userRepository = userRepository;
         this.deliveryHistoryRepository = deliveryHistoryRepository;
         this.deliveryProofRepository = deliveryProofRepository;
+        this.vnPayService = vnPayService;
+        this.payOsService = payOsService;
     }
 
     private BigDecimal resolveEffectiveBookPrice(Book book, List<Promotion> activePromotions) {
@@ -171,7 +179,7 @@ public class OrderServiceImpl implements OrderService {
             discount = voucher.getDiscountValue() != null ? voucher.getDiscountValue() : BigDecimal.ZERO;
         }
 
-        if (discount.compareTo(subtotal) > 0) {
+        if (!"FREESHIP".equalsIgnoreCase(voucher.getDiscountType()) && discount.compareTo(subtotal) > 0) {
             discount = subtotal;
         }
         return discount.max(BigDecimal.ZERO);
@@ -384,7 +392,16 @@ public class OrderServiceImpl implements OrderService {
             // Thanh toán Online (VNPAY / MOMO / BANK_TRANSFER)
             // Tạo bản ghi Payment ở trạng thái PENDING trước khi chuyển sang Cổng thanh toán
             // Giữ nguyên CartItems phòng trường hợp giao dịch Online thất bại và quay lại Checkout
-            String txCode = method + "-" + savedOrder.getOrderId() + "-" + (System.currentTimeMillis() % 1000000);
+            String txCode;
+            long payOsOrderCode = 0L;
+            if ("VNPAY".equals(method)) {
+                txCode = savedOrder.getOrderId() + "_" + System.currentTimeMillis();
+            } else if ("BANK_TRANSFER".equals(method) && payOsService.isConfigured()) {
+                payOsOrderCode = Long.parseLong(savedOrder.getOrderId() + String.valueOf((System.currentTimeMillis() % 900000L) + 100000L));
+                txCode = "PAYOS-" + payOsOrderCode;
+            } else {
+                txCode = method + "-" + savedOrder.getOrderId() + "-" + (System.currentTimeMillis() % 1000000);
+            }
             Payment payment = new Payment();
             payment.setOrder(savedOrder);
             payment.setPaymentMethod(method);
@@ -392,6 +409,22 @@ public class OrderServiceImpl implements OrderService {
             payment.setPaymentStatus("PENDING");
             payment.setTransactionCode(txCode);
             paymentRepository.save(payment);
+
+            String targetPaymentUrl = "/payment-gateway?orderId=" + savedOrder.getOrderId();
+            if ("VNPAY".equals(method) && vnPayService.isConfigured()) {
+                targetPaymentUrl = vnPayService.createPaymentUrl(
+                        txCode,
+                        totalPrice,
+                        "Thanh toan don hang " + savedOrder.getOrderId(),
+                        "127.0.0.1"
+                );
+            } else if ("BANK_TRANSFER".equals(method) && payOsService.isConfigured()) {
+                targetPaymentUrl = payOsService.createPaymentLink(
+                        payOsOrderCode,
+                        totalPrice.intValue(),
+                        "DH " + savedOrder.getOrderId()
+                );
+            }
 
             return CheckoutResponse.builder()
                     .orderId(savedOrder.getOrderId())
@@ -403,10 +436,153 @@ public class OrderServiceImpl implements OrderService {
                     .shippingFee(shippingFee)
                     .discountAmount(discountAmount)
                     .totalPrice(totalPrice)
-                    .paymentUrl("/payment-gateway?orderId=" + savedOrder.getOrderId())
+                    .paymentUrl(targetPaymentUrl)
                     .message("Đang chuyển hướng đến cổng thanh toán " + method + "...")
                     .build();
         }
+    }
+
+    @Override
+    public Map<String, Object> processPayOsReturn(Map<String, String> params) {
+        String orderCodeStr = params.get("orderCode");
+        if (orderCodeStr == null || orderCodeStr.isBlank()) {
+            return Map.of("success", false, "message", "Thiếu mã giao dịch PayOS (orderCode)!");
+        }
+        long orderCode;
+        try {
+            orderCode = Long.parseLong(orderCodeStr.trim());
+        } catch (NumberFormatException e) {
+            return Map.of("success", false, "message", "Mã giao dịch PayOS không hợp lệ!");
+        }
+
+        Payment payment = paymentRepository.findByTransactionCode("PAYOS-" + orderCode).orElse(null);
+        if (payment == null || payment.getOrder() == null) {
+            return Map.of("success", false, "message", "Không tìm thấy giao dịch PayOS #" + orderCode);
+        }
+        Order order = payment.getOrder();
+        Integer orderId = order.getOrderId();
+
+        if ("SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+            return Map.of("success", true, "orderId", orderId, "message", "Đơn hàng đã thanh toán thành công trước đó.");
+        }
+
+        boolean cancelledFlag = "true".equalsIgnoreCase(params.get("cancel"));
+        String payOsStatus = payOsService.checkPaymentStatus(orderCode);
+
+        if ("PAID".equalsIgnoreCase(payOsStatus)) {
+            payment.setPaymentStatus("SUCCESS");
+            payment.setPaidAt(LocalDateTime.now());
+            paymentRepository.save(payment);
+
+            if (Boolean.TRUE.equals(order.getFromCart()) && order.getUser() != null) {
+                List<OrderDetail> details = orderDetailRepository.findByOrder(order);
+                Set<Integer> bookIds = new HashSet<>();
+                for (OrderDetail d : details) {
+                    if (d.getBook() != null && d.getBook().getBookId() != null) {
+                        bookIds.add(d.getBook().getBookId());
+                    }
+                }
+                removePurchasedItemsFromCart(order.getUser(), bookIds);
+            }
+            return Map.of("success", true, "orderId", orderId, "message", "Thanh toán VietQR (PayOS) thành công!");
+        }
+
+        if (cancelledFlag || "CANCELLED".equalsIgnoreCase(payOsStatus) || "EXPIRED".equalsIgnoreCase(payOsStatus)) {
+            payment.setPaymentStatus("FAILED");
+            paymentRepository.save(payment);
+            if (!"CANCELED".equalsIgnoreCase(order.getStatus())) {
+                String oldStatus = order.getStatus() != null ? order.getStatus() : "PENDING";
+                order.setStatus("CANCELED");
+                orderRepository.save(order);
+                orderStatusHistoryRepository.save(new OrderStatusHistory(order, oldStatus, "CANCELED", "PAYOS"));
+                restoreOrderInventoryAndVoucher(order);
+            }
+            return Map.of("success", false, "orderId", orderId, "message", "Giao dịch PayOS đã bị hủy hoặc hết hạn.");
+        }
+
+        return Map.of("success", false, "orderId", orderId, "message", "Giao dịch đang chờ thanh toán. Trạng thái PayOS: " + payOsStatus);
+    }
+
+    @Override
+    public Map<String, Object> processVnPayReturn(Map<String, String> params) {
+        if (!vnPayService.verifySignature(params)) {
+            return Map.of(
+                    "success", false,
+                    "message", "Chữ ký xác thực từ VNPay không hợp lệ!"
+            );
+        }
+
+        String txnRef = params.get("vnp_TxnRef");
+        if (txnRef == null || txnRef.isBlank()) {
+            return Map.of("success", false, "message", "Thiếu mã giao dịch VNPay (vnp_TxnRef)!");
+        }
+
+        Integer orderId;
+        try {
+            orderId = Integer.parseInt(txnRef.split("_")[0]);
+        } catch (NumberFormatException e) {
+            return Map.of("success", false, "message", "Mã đơn hàng từ VNPay không hợp lệ!");
+        }
+
+        Order order = orderRepository.findById(orderId).orElse(null);
+        if (order == null) {
+            return Map.of("success", false, "message", "Không tìm thấy đơn hàng #" + orderId);
+        }
+
+        Payment payment = paymentRepository.findByOrder(order).orElse(null);
+        String responseCode = params.get("vnp_ResponseCode");
+        String txNo = params.get("vnp_TransactionNo");
+
+        if (payment != null && "SUCCESS".equalsIgnoreCase(payment.getPaymentStatus())) {
+            return Map.of(
+                    "success", true,
+                    "orderId", orderId,
+                    "message", "Đơn hàng đã được thanh toán thành công trước đó."
+            );
+        }
+
+        if ("00".equals(responseCode)) {
+            if (payment != null) {
+                payment.setPaymentStatus("SUCCESS");
+                payment.setPaidAt(LocalDateTime.now());
+                if (txNo != null && !txNo.isBlank()) {
+                    payment.setTransactionCode("VNPAY-" + txNo);
+                }
+                paymentRepository.save(payment);
+            }
+            if (Boolean.TRUE.equals(order.getFromCart()) && order.getUser() != null) {
+                List<OrderDetail> details = orderDetailRepository.findByOrder(order);
+                Set<Integer> bookIds = new HashSet<>();
+                for (OrderDetail d : details) {
+                    if (d.getBook() != null && d.getBook().getBookId() != null) {
+                        bookIds.add(d.getBook().getBookId());
+                    }
+                }
+                removePurchasedItemsFromCart(order.getUser(), bookIds);
+            }
+            return Map.of(
+                    "success", true,
+                    "orderId", orderId,
+                    "message", "Thanh toán VNPay thành công!"
+            );
+        }
+
+        if (payment != null && !"FAILED".equalsIgnoreCase(payment.getPaymentStatus())) {
+            payment.setPaymentStatus("FAILED");
+            paymentRepository.save(payment);
+        }
+        if (!"CANCELED".equalsIgnoreCase(order.getStatus())) {
+            String oldStatus = order.getStatus() != null ? order.getStatus() : "PENDING";
+            order.setStatus("CANCELED");
+            orderRepository.save(order);
+            orderStatusHistoryRepository.save(new OrderStatusHistory(order, oldStatus, "CANCELED", "VNPAY"));
+            restoreOrderInventoryAndVoucher(order);
+        }
+        return Map.of(
+                "success", false,
+                "orderId", orderId,
+                "message", "Thanh toán VNPay không thành công hoặc đã bị hủy (mã lỗi: " + responseCode + ")."
+        );
     }
 
     @Override

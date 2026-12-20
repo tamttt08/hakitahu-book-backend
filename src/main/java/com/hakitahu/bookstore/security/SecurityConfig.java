@@ -81,6 +81,7 @@ public class SecurityConfig {
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
 						.requestMatchers("/api/profile", "/api/profile/**").authenticated()
 						.requestMatchers("/api/cart", "/api/cart/**").authenticated()
+						.requestMatchers("/api/orders/vnpay-return", "/api/orders/payos-return").permitAll()
 						.requestMatchers("/api/orders/admin/**")
 						.hasAnyAuthority("admin", "ROLE_admin", "ADMIN", "ROLE_ADMIN")
 						.requestMatchers("/api/orders/shipper/**")
