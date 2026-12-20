@@ -94,7 +94,25 @@ public class OrderController {
         }
     }
 
-    // 4. Lấy chi tiết 1 đơn hàng (dùng cho Cổng thanh toán & Trang Đặt hàng thành công)
+    // 3b. Xử lý kết quả trả về từ VNPay Sandbox (kiểm tra chữ ký HMAC-SHA512)
+    @PostMapping("/vnpay-return")
+    public ResponseEntity<?> vnPayReturn(@RequestBody Map<String, String> params) {
+        try {
+            return ResponseEntity.ok(orderService.processVnPayReturn(params));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    // 3c. Xử lý kết quả trả về từ PayOS VietQR (kiểm tra trạng thái trực tiếp qua API PayOS)
+    @PostMapping("/payos-return")
+    public ResponseEntity<?> payOsReturn(@RequestBody Map<String, String> params) {
+        try {
+            return ResponseEntity.ok(orderService.processPayOsReturn(params));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
     @GetMapping("/{orderId}")
     public ResponseEntity<?> getOrderDetail(Authentication authentication, @PathVariable Integer orderId) {
         User user = getCurrentUser(authentication);
