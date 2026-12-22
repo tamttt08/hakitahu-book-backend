@@ -121,7 +121,21 @@ public class ChatController {
                 botMsg.setContent(aiReply);
                 botMsg.setIsRead(true);
                 botMsg.setCreatedAt(LocalDateTime.now());
-                result.put("botMessage", toDto(chatMessageRepository.save(botMsg)));
+                ChatMessage savedBotMsg = chatMessageRepository.save(botMsg);
+                result.put("botMessage", toDto(savedBotMsg));
+
+                List<Map<String, Object>> botMessages = new ArrayList<>();
+                botMessages.add(toDto(savedBotMsg));
+                for (String productCard : aiChatService.findProductCardsForReply(content, aiReply)) {
+                    ChatMessage prodMsg = new ChatMessage();
+                    prodMsg.setUser(user);
+                    prodMsg.setSenderRole("BOT");
+                    prodMsg.setContent(productCard);
+                    prodMsg.setIsRead(true);
+                    prodMsg.setCreatedAt(LocalDateTime.now());
+                    botMessages.add(toDto(chatMessageRepository.save(prodMsg)));
+                }
+                result.put("botMessages", botMessages);
             }
         }
         return ResponseEntity.ok(result);
