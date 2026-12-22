@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 public class AiSearchService {
 
     private static final String GEMINI_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=";
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=";
 
     private final BookRepository bookRepository;
     private final HttpClient httpClient;
